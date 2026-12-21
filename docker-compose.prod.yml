@@ -1,0 +1,88 @@
+# Ambiente de producción: el sistema tal como se instalaría en un
+# establecimiento. Usa las imágenes publicadas por el pipeline para una versión
+# (job de publicación en main), no compila nada en el servidor.
+#
+#   cp .env.prod.example .env.prod   # completar los valores
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --wait
+#
+# Al arrancar, el backend crea las tablas nuevas y agrega las columnas que
+# falten (app/main.py), así que actualizar de versión es cambiar
+# PRIORIZAI_VERSION y volver a levantar. Los datos quedan en el volumen
+# postgres_data.
+
+name: priorizai
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?definir en .env.prod}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?definir en .env.prod}
+      POSTGRES_DB: ${POSTGRES_DB:?definir en .env.prod}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    image: ghcr.io/feria-priorizai/priorizai-backend:${PRIORIZAI_VERSION:?definir en .env.prod}
+    restart: unless-stopped
+    # Sin puertos publicados: solo el frontend lo alcanza, por la red interna.
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # DEBUG=false: el backend no arranca si una credencial quedó en el valor
+      # de ejemplo.
+      DEBUG: "false"
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      DATABASE_NAME: ${POSTGRES_DB}
+      DATABASE_USER: ${POSTGRES_USER}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
+      CORS_ORIGINS: ${PUBLIC_URL:?definir en .env.prod}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      ADMIN_ALIAS: ${ADMIN_ALIAS:?definir en .env.prod}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?definir en .env.prod}
+      ADMIN_NOMBRE: ${ADMIN_NOMBRE:-Administrador}
+      ADMIN_CORREO: ${ADMIN_CORREO:-}
+      MODEL_SERVICE_URL: ${MODEL_SERVICE_URL:-}
+      MODEL_SERVICE_API_KEY: ${MODEL_SERVICE_API_KEY:-}
+      MODEL_SERVICE_TIMEOUT: ${MODEL_SERVICE_TIMEOUT:-300}
+      MODEL_LABELS: ${MODEL_LABELS:-}
+      # Los pesos (2,7 GB) no van en la imagen: se montan desde el servidor.
+      MODEL_PATH: /models/priorizacion
+      NER_MODEL_PATH: /models/NER/modelo
+      MODELOS_VERSIONES_DIR: /models/versiones
+      HF_HOME: /models/hf-cache
+      REENTRENAMIENTO_MINIMO: ${REENTRENAMIENTO_MINIMO:-100}
+    volumes:
+      - ${MODELS_DIR:-./models}:/models
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+
+  frontend:
+    image: ghcr.io/feria-priorizai/priorizai-frontend:${PRIORIZAI_VERSION}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      # Detrás del proxy HTTPS del establecimiento: COOKIE_SECURE=true exige
+      # que el navegador llegue por HTTPS.
+      - "${FRONTEND_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/login"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  postgres_data:

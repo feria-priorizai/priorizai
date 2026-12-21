@@ -21,6 +21,8 @@ from app.api.auth import UsuarioActual
 from app.api.auth import router as auth_router
 from app.api.interconsultas import encolar_explicaciones
 from app.api.interconsultas import router as interconsultas_router
+from app.api.plazos_revision import router as plazos_revision_router
+from app.api.reentrenamiento import router as reentrenamiento_router
 from app.api.usuarios import router as usuarios_router
 from app.core.config import settings
 from app.core.database import SessionLocal, engine
@@ -35,6 +37,8 @@ from app.services.priorizador import (
     get_priorizador,
     tiene_informacion_clinica,
 )
+from app.services.reentrenamiento import get_priorizador_local
+from app.services.reentrenamiento import preparar as preparar_reentrenamiento
 
 UPLOAD_FILE = File(...)
 CAMPOS_OBLIGATORIOS_FORM = Form(None)
@@ -77,8 +81,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     settings.verificar_credenciales()
     Base.metadata.create_all(bind=engine)
     _asegurar_columnas_interconsultas()
+    _asegurar_columnas_usuarios()
     _migrar_roles_antiguos()
     _crear_admin_inicial()
+    _preparar_versiones_modelo()
     yield
 
 
@@ -139,7 +145,9 @@ async def proteger_peticiones(
 
 app.include_router(auth_router)
 app.include_router(interconsultas_router)
+app.include_router(plazos_revision_router)
 app.include_router(usuarios_router)
+app.include_router(reentrenamiento_router)
 
 
 @app.get("/")
@@ -153,13 +161,20 @@ def health() -> dict[str, str]:
 
 
 @app.post("/upload-csv", dependencies=[UsuarioActual])
-async def upload_csv(
+def upload_csv(
     file: UploadFile = UPLOAD_FILE,
     campos_obligatorios: str | None = CAMPOS_OBLIGATORIOS_FORM,
 ) -> dict[str, object]:
     """`campos_obligatorios` viene de la pestana de configuracion, separado por
     comas. Sin el se usan los de fabrica: antes la configuracion no salia del
-    navegador y la pestana no tenia ningun efecto sobre la carga."""
+    navegador y la pestana no tenia ningun efecto sobre la carga.
+
+    Es `def` y no `async def` a proposito: leer, validar, priorizar y guardar
+    es trabajo bloqueante (base de datos, modelo, servicio de modelos). Como
+    corrutina corria en el event loop y, mientras duraba una carga, el servidor
+    no atendia ninguna otra peticion: la prueba de carga lo mostro con el p95
+    del listado subiendo de 13 ms a casi 500 ms. Como `def`, FastAPI lo corre
+    en su pool de hilos y el resto de la API sigue respondiendo."""
     filename = (file.filename or "").lower()
     es_csv = filename.endswith(".csv")
     es_xlsx = filename.endswith(".xlsx")
@@ -169,7 +184,7 @@ async def upload_csv(
             detail="El archivo debe ser CSV o XLSX valido",
         )
 
-    contenido = await file.read()
+    contenido = file.file.read()
     if es_xlsx:
         filas = _leer_xlsx(contenido)
         tipo_archivo = "xlsx"
@@ -476,12 +491,19 @@ COLUMNAS_NUEVAS = {
 }
 
 
-def _asegurar_columnas_interconsultas() -> None:
+COLUMNAS_NUEVAS_USUARIOS = {
+    "tema": "VARCHAR(10)",
+    "tamano_letra": "VARCHAR(10) DEFAULT 'normal' NOT NULL",
+    "modo_interfaz": "VARCHAR(10) DEFAULT 'estandar' NOT NULL",
+}
+
+
+def _asegurar_columnas(tabla: str, nuevas: dict[str, str]) -> None:
     inspector = inspect(engine)
-    columnas = {columna["name"] for columna in inspector.get_columns("interconsultas")}
+    columnas = {columna["name"] for columna in inspector.get_columns(tabla)}
     faltantes = {
         nombre: definicion
-        for nombre, definicion in COLUMNAS_NUEVAS.items()
+        for nombre, definicion in nuevas.items()
         if nombre not in columnas
     }
     if not faltantes:
@@ -490,8 +512,16 @@ def _asegurar_columnas_interconsultas() -> None:
     with engine.begin() as connection:
         for nombre, definicion in faltantes.items():
             connection.execute(
-                text(f"ALTER TABLE interconsultas ADD COLUMN {nombre} {definicion}")
+                text(f"ALTER TABLE {tabla} ADD COLUMN {nombre} {definicion}")
             )
+
+
+def _asegurar_columnas_interconsultas() -> None:
+    _asegurar_columnas("interconsultas", COLUMNAS_NUEVAS)
+
+
+def _asegurar_columnas_usuarios() -> None:
+    _asegurar_columnas("usuarios", COLUMNAS_NUEVAS_USUARIOS)
 
 
 def _migrar_roles_antiguos() -> None:
@@ -508,6 +538,14 @@ def _crear_admin_inicial() -> None:
     session = SessionLocal()
     try:
         asegurar_admin_inicial(session)
+    finally:
+        session.close()
+
+
+def _preparar_versiones_modelo() -> None:
+    session = SessionLocal()
+    try:
+        preparar_reentrenamiento(session, get_priorizador_local())
     finally:
         session.close()
 

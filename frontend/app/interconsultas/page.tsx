@@ -23,7 +23,7 @@ export default function InterconsultasPage() {
     actualizarFiltros,
     limpiarFiltros,
     hayFiltrosActivos,
-  } = useInterconsultas();
+  } = useInterconsultas(usuario?.id);
   const { config } = useConfiguracionExport();
   const [vista, setVista] = useVistaLista();
 
@@ -114,6 +114,7 @@ export default function InterconsultasPage() {
         mensajeVacio={mensajeVacio}
         vista={vista}
         onCambiarVista={setVista}
+        ordenPorAtraso={filtros.estado === "atrasada"}
       />
 
       <p className="pz-label">

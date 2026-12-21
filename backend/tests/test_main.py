@@ -60,6 +60,11 @@ def test_el_lifespan_prepara_la_base_y_verifica_las_credenciales(
     )
     monkeypatch.setattr(
         main_module,
+        "_asegurar_columnas_usuarios",
+        lambda: llamadas.append("columnas_usuarios"),
+    )
+    monkeypatch.setattr(
+        main_module,
         "_migrar_roles_antiguos",
         lambda: llamadas.append("roles"),
     )
@@ -67,6 +72,11 @@ def test_el_lifespan_prepara_la_base_y_verifica_las_credenciales(
         main_module,
         "_crear_admin_inicial",
         lambda: llamadas.append("admin_inicial"),
+    )
+    monkeypatch.setattr(
+        main_module,
+        "_preparar_versiones_modelo",
+        lambda: llamadas.append("versiones_modelo"),
     )
 
     with TestClient(main_module.app) as cliente:
@@ -76,8 +86,10 @@ def test_el_lifespan_prepara_la_base_y_verifica_las_credenciales(
         "credenciales",
         "create_all",
         "columnas",
+        "columnas_usuarios",
         "roles",
         "admin_inicial",
+        "versiones_modelo",
     ]
 
 

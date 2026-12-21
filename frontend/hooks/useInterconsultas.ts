@@ -10,10 +10,13 @@ import {
   obtenerInterconsultas,
   priorizarInterconsulta,
 } from "@/services/interconsultas";
+import { guardarFiltrosLista, leerFiltrosLista } from "@/utils/ordenLista";
+import { ordenarPorAtraso } from "@/utils/plazos";
 
 export interface FiltrosInterconsulta {
   prioridad: NivelPrioridad | "sin" | "todas";
-  estado: EstadoInterconsulta | "todos";
+  /** "atrasada" deja solo las pendientes que superaron su plazo (HDU-22). */
+  estado: EstadoInterconsulta | "todos" | "atrasada";
   busqueda: string;
 }
 
@@ -74,7 +77,13 @@ function notificarActualizacion(actualizada?: Interconsulta): void {
   }
 }
 
-export function useInterconsultas(): UseInterconsultasReturn {
+/**
+ * Con `usuarioFiltros` los filtros se recuerdan entre vistas (HDU-17); solo la
+ * lista lo pide: el dashboard cuenta sobre el total, sin filtrar. Quien lo pasa
+ * se monta con sesión confirmada, así que leer al iniciar no produce diferencias
+ * de hidratación.
+ */
+export function useInterconsultas(usuarioFiltros?: string): UseInterconsultasReturn {
   const [estado, setEstado] = useState<EstadoListado>({
     interconsultas: [],
     cargando: true,
@@ -82,7 +91,14 @@ export function useInterconsultas(): UseInterconsultasReturn {
     total: 0,
     truncado: false,
   });
-  const [filtros, setFiltros] = useState<FiltrosInterconsulta>(filtrosIniciales);
+  const [filtros, setFiltros] = useState<FiltrosInterconsulta>(() => ({
+    ...filtrosIniciales,
+    ...(usuarioFiltros && leerFiltrosLista<FiltrosInterconsulta>(usuarioFiltros)),
+  }));
+
+  useEffect(() => {
+    if (usuarioFiltros) guardarFiltrosLista(usuarioFiltros, filtros);
+  }, [usuarioFiltros, filtros]);
 
   const recargar = useCallback(async () => {
     setEstado((prev) => ({ ...prev, cargando: true, error: null }));
@@ -169,6 +185,7 @@ export function useInterconsultas(): UseInterconsultasReturn {
     };
   }, [recargar]);
 
+  const soloAtrasadas = filtros.estado === "atrasada";
   const interconsultasFiltradas = estado.interconsultas.filter((ic) => {
     if (filtros.prioridad === "sin") {
       if (!ic.sinPrioridad) {
@@ -179,7 +196,11 @@ export function useInterconsultas(): UseInterconsultasReturn {
         return false;
       }
     }
-    if (filtros.estado !== "todos" && ic.estado !== filtros.estado) {
+    if (soloAtrasadas) {
+      if (!ic.atrasada) {
+        return false;
+      }
+    } else if (filtros.estado !== "todos" && ic.estado !== filtros.estado) {
       return false;
     }
     if (!filtros.busqueda) {
@@ -249,7 +270,10 @@ export function useInterconsultas(): UseInterconsultasReturn {
   };
 
   return {
-    interconsultas: interconsultasFiltradas,
+    // Las atrasadas se revisan de la que más espera a la que menos.
+    interconsultas: soloAtrasadas
+      ? ordenarPorAtraso(interconsultasFiltradas)
+      : interconsultasFiltradas,
     cargando: estado.cargando,
     error: estado.error,
     totalInterconsultas: estado.total,

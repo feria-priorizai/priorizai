@@ -4,13 +4,15 @@ on:
   pull_request:
     branches:
       - develop
+      - main
 
   push:
     branches:
       - develop
+      - main
 
 # Un commit nuevo en un pull request cancela la ejecución anterior del mismo
-# PR, que ya quedó obsoleta. En develop no se cancela: cada merge se valida.
+# PR, que ya quedó obsoleta. En develop y main no se cancela: cada merge se valida.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

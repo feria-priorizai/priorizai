@@ -1,6 +1,6 @@
 fastapi==0.136.3
 uvicorn==0.48.0
-python-multipart==0.0.6
+python-multipart==0.0.31
 
 SQLAlchemy==2.0.50
 psycopg2-binary==2.9.12

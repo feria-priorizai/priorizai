@@ -16,6 +16,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.auditoria import sin_saltos
 from app.core.config import settings
 from app.models.usuario import IntentoLogin, Sesion, Usuario
 
@@ -55,7 +56,10 @@ ESPECIALIDADES = (
 )
 
 ALIAS_VALIDO = re.compile(r"^[a-z0-9._-]{3,64}$")
-CORREO_VALIDO = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# El dominio va por etiquetas sin puntos: si una etiqueta pudiera contener el
+# punto, habria muchas formas de calzar el mismo texto y uno malicioso haria
+# lenta la validacion.
+CORREO_VALIDO = re.compile(r"^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$")
 
 PASSWORD_MINIMA = 8
 PASSWORD_MAXIMA = 128
@@ -340,7 +344,9 @@ def _registrar_fallo(db: Session, alias: str, ahora: datetime) -> None:
             return
         except IntegrityError:
             db.rollback()
-    logger.warning("No se pudo registrar el fallo de inicio de sesion de %s", alias)
+    logger.warning(
+        "No se pudo registrar el fallo de inicio de sesion de %s", sin_saltos(alias)
+    )
 
 
 def _limpiar_intentos_vencidos(db: Session, ahora: datetime) -> None:

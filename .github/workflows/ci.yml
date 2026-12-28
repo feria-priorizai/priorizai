@@ -30,6 +30,8 @@ jobs:
       # Las capas quedan en la caché de GitHub Actions: el pip install con torch
       # (unos 3,5 GB con las librerías CUDA) solo se repite si cambia
       # requirements.txt, en vez de descargarse en cada ejecución.
+      # Solo develop la escribe: si cada rama guardara su copia (5,1 GB), se
+      # desplazarían entre sí en los 10 GB del repositorio.
       - name: Build backend image
         uses: docker/build-push-action@v6
         with:
@@ -37,7 +39,7 @@ jobs:
           tags: priorizai-backend
           load: true
           cache-from: type=gha,scope=backend
-          cache-to: type=gha,scope=backend
+          cache-to: ${{ github.ref == 'refs/heads/develop' && 'type=gha,scope=backend' || '' }}
 
       - name: Ruff
         run: docker run --rm priorizai-backend ruff check .
@@ -71,7 +73,7 @@ jobs:
           tags: priorizai-frontend
           load: true
           cache-from: type=gha,scope=frontend
-          cache-to: type=gha,scope=frontend
+          cache-to: ${{ github.ref == 'refs/heads/develop' && 'type=gha,scope=frontend' || '' }}
 
       - name: Frontend lint
         run: docker run --rm priorizai-frontend npm run lint
@@ -131,7 +133,7 @@ jobs:
           tags: priorizai-qa-frontend
           load: true
           cache-from: type=gha,scope=frontend-prod
-          cache-to: type=gha,scope=frontend-prod
+          cache-to: ${{ github.ref == 'refs/heads/develop' && 'type=gha,scope=frontend-prod' || '' }}
 
       - name: Build fake model service image
         uses: docker/build-push-action@v6
@@ -140,7 +142,7 @@ jobs:
           tags: priorizai-qa-modelos-falsos
           load: true
           cache-from: type=gha,scope=modelos-falsos
-          cache-to: type=gha,scope=modelos-falsos
+          cache-to: ${{ github.ref == 'refs/heads/develop' && 'type=gha,scope=modelos-falsos' || '' }}
 
       - name: Deploy QA environment
         run: $COMPOSE up -d --no-build --wait --wait-timeout 300

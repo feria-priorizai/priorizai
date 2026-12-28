@@ -69,9 +69,8 @@ export function menuNoCabe(tamano: TamanoLetra): boolean {
  * Corre en <head>, antes del primer cuadro y antes de que cargue React. Hace lo
  * mismo que aplicarPreferencias leyendo la copia local: sin esto, quien usa el
  * tema oscuro ve un destello claro en cada carga.
+ *
+ * Los valores van escritos aquí y no insertados: deben coincidir con
+ * CLAVE_PREFERENCIAS y CONSULTA_TEMA_OSCURO.
  */
-export const SCRIPT_PREFERENCIAS = `(function(){var p={};try{p=JSON.parse(localStorage.getItem(${JSON.stringify(
-  CLAVE_PREFERENCIAS,
-)}))||{}}catch(e){}var r=document.documentElement,t=p.tema||(matchMedia(${JSON.stringify(
-  CONSULTA_TEMA_OSCURO,
-)}).matches?"oscuro":"claro");r.dataset.tema=t;r.dataset.bsTheme=t==="oscuro"?"dark":"light";r.dataset.letra=p.tamano_letra||"normal";r.dataset.modo=p.modo_interfaz||"estandar"})()`;
+export const SCRIPT_PREFERENCIAS = `(function(){var p={};try{p=JSON.parse(localStorage.getItem("pz:preferencias"))||{}}catch(e){}var r=document.documentElement,t=p.tema||(matchMedia("(prefers-color-scheme: dark)").matches?"oscuro":"claro");r.dataset.tema=t;r.dataset.bsTheme=t==="oscuro"?"dark":"light";r.dataset.letra=p.tamano_letra||"normal";r.dataset.modo=p.modo_interfaz||"estandar"})()`;

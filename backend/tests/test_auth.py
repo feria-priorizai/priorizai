@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from pwdlib import PasswordHash
 from pwdlib.hashers.argon2 import Argon2Hasher
 from sqlalchemy import Engine, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 import app.main as main_module
@@ -20,6 +21,7 @@ import app.services.auth as auth_service
 from app.api.auth import COOKIE_SESION
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.tiempo import utc_now
 from app.main import app
 from app.models.interconsulta import Interconsulta
 from app.models.modificacion_prioridad import ModificacionPrioridad
@@ -916,6 +918,39 @@ def test_sin_cliente_conocido_la_ip_queda_como_desconocida() -> None:
     assert ip_cliente(request) == "desconocida"
 
 
+def test_un_salto_de_linea_en_el_alias_o_la_ip_no_parte_el_log(
+    cliente: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Sin esto, un cliente puede escribir en el log lineas que parecen eventos
+    reales."""
+    caplog.set_level(logging.INFO, logger="priorizai.auditoria")
+
+    cliente.post(
+        "/api/auth/login",
+        json={"alias": "nadie\r\nlogin_exitoso", "password": "mala-clave"},
+        headers={"CF-Connecting-IP": "200.1.1.1\r\nlogin_exitoso"},
+    )
+
+    assert _eventos(caplog) == [
+        "login_fallido ip=200.1.1.1login_exitoso alias='nadielogin_exitoso'"
+    ]
+
+
+def test_el_aviso_de_un_fallo_no_registrado_queda_en_una_linea(
+    db: Session, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def chocar() -> None:
+        raise IntegrityError("insert", {}, Exception("clave repetida"))
+
+    monkeypatch.setattr(db, "commit", chocar)
+
+    auth_service._registrar_fallo(db, "nadie\r\nfalso", utc_now())
+
+    assert [r.getMessage() for r in caplog.records] == [
+        "No se pudo registrar el fallo de inicio de sesion de nadiefalso"
+    ]
+
+
 def test_un_cambio_correcto_limpia_los_fallos_previos(
     cliente: TestClient, usuario: Usuario, db: Session
 ) -> None:
@@ -969,6 +1004,50 @@ def test_el_correo_se_guarda_en_minusculas(cliente: TestClient, admin: Usuario) 
     )
 
     assert response.json()["correo"] == "marta.rojas@hospital.cl"
+
+
+@pytest.mark.parametrize(
+    "correo",
+    [
+        "ana@hospital.cl",
+        "ana.rojas+turno@sub.hospital-sur.gob.cl",
+        "a" * 243 + "@hospital.cl",  # 255 caracteres, el maximo
+    ],
+)
+def test_acepta_correos_validos(
+    cliente: TestClient, admin: Usuario, correo: str
+) -> None:
+    _login(cliente, alias="admin")
+
+    respuesta = cliente.post("/api/usuarios", json={**NUEVA_CUENTA, "correo": correo})
+
+    assert respuesta.status_code == 201
+    assert respuesta.json()["correo"] == correo
+
+
+@pytest.mark.parametrize(
+    "correo",
+    [
+        "ana",
+        "ana@hospital",
+        "@hospital.cl",
+        "ana@@hospital.cl",
+        "ana rojas@hospital.cl",
+        "ana@.cl",
+        "ana@hospital..cl",
+        "ana@hospital.cl.",
+        "a" * 244 + "@hospital.cl",
+        "!@!." + "!." * 120,
+    ],
+)
+def test_rechaza_correos_invalidos(
+    cliente: TestClient, admin: Usuario, correo: str
+) -> None:
+    _login(cliente, alias="admin")
+
+    respuesta = cliente.post("/api/usuarios", json={**NUEVA_CUENTA, "correo": correo})
+
+    assert respuesta.status_code == 422
 
 
 def test_un_correo_repetido_devuelve_409(

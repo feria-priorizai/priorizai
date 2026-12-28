@@ -18,6 +18,13 @@ if not logger.handlers:
     logger.addHandler(_handler)
 
 
+def sin_saltos(texto: str) -> str:
+    """Texto en una sola linea. Un salto en un dato que escribe el cliente (el
+    alias, la IP de una cabecera) dejaria en el log una linea falsa que parece
+    un evento mas."""
+    return texto.replace("\r", "").replace("\n", "")
+
+
 def ip_cliente(request: Request) -> str:
     """IP de quien hace la peticion.
 
@@ -36,5 +43,11 @@ def ip_cliente(request: Request) -> str:
 
 
 def registrar(evento: str, request: Request, **datos: object) -> None:
-    detalle = " ".join(f"{clave}={valor!r}" for clave, valor in datos.items())
-    logger.info("%s ip=%s %s", evento, ip_cliente(request), detalle)
+    limpios = {
+        clave: sin_saltos(valor) if isinstance(valor, str) else valor
+        for clave, valor in datos.items()
+    }
+    detalle = " ".join(f"{clave}={valor!r}" for clave, valor in limpios.items())
+    logger.info(
+        "%s ip=%s %s", evento, sin_saltos(ip_cliente(request)), sin_saltos(detalle)
+    )
